@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>PDF Splitter</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --ac:#2563eb; --mut:#6b7280; --bd:#d9dce1; --bad:#b91c1c; --ok:#15803d; }
+  * { box-sizing: border-box; }
+  body { font: 14px/1.45 system-ui, sans-serif; background: var(--bg); margin: 0; padding: 20px; color:#111; }
+  main { max-width: 980px; margin: auto; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  .card { background: var(--card); border: 1px solid var(--bd); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+  .card h2 { font-size: 15px; margin: 0 0 8px; }
+  textarea, input[type=text] { width: 100%; font: 13px ui-monospace, monospace; padding: 6px; border:1px solid var(--bd); border-radius:6px; }
+  textarea { height: 90px; }
+  .row { display:flex; gap: 14px; flex-wrap: wrap; }
+  .row > div { flex: 1 1 280px; }
+  label { font-weight: 600; font-size: 13px; display:block; margin-bottom: 3px; }
+  .hint { color: var(--mut); font-size: 12px; margin-top: 3px; }
+  button { background: var(--ac); color:#fff; border:0; border-radius:6px; padding: 8px 14px; font-size: 14px; cursor:pointer; }
+  button.sec { background:#e5e7eb; color:#111; }
+  button:disabled { opacity:.5; cursor: default; }
+  #drop { border: 2px dashed var(--bd); border-radius: 10px; padding: 26px; text-align:center; color: var(--mut); cursor:pointer; }
+  #drop.over { border-color: var(--ac); background:#eff6ff; }
+  progress { width:100%; height: 14px; }
+  #log { font: 12px ui-monospace, monospace; max-height: 160px; overflow:auto; background:#fafafa; border:1px solid var(--bd); padding:6px; white-space: pre-wrap; margin-top:8px; }
+  table { border-collapse: collapse; width:100%; }
+  th, td { text-align:left; padding: 4px 8px; border-bottom: 1px solid var(--bd); font-size: 13px; }
+  .bl { color: var(--bad); font-weight: 600; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(210px,1fr)); gap: 12px; }
+  .pg { border:1px solid var(--bd); border-radius:8px; padding:8px; background:#fff; }
+  .pg img { width:100%; cursor: zoom-in; border:1px solid #eee; }
+  .pg select { width:100%; margin-top:4px; }
+  .pg .cap { font-size:12px; color: var(--mut); word-break: break-all; }
+  .pg .rot { display:flex; gap:4px; margin-top:4px; }
+  .pg .rot button { padding:2px 8px; font-size:12px; }
+  #modal { position:fixed; inset:0; background:rgba(0,0,0,.75); display:none; align-items:center; justify-content:center; z-index:9; }
+  #modal img { max-width:94vw; max-height:94vh; background:#fff; }
+  .hidden { display:none !important; }
+  details summary { cursor:pointer; font-weight:600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>PDF Splitter <span style="font-weight:400;color:var(--mut);font-size:13px">— runs entirely in your browser; files are never uploaded</span></h1>
+
+  <div class="card">
+    <details id="settings">
+      <summary>Settings (stored only in this browser)</summary>
+      <div class="row" style="margin-top:10px">
+        <div>
+          <label for="rules">Routing rules</label>
+          <textarea id="rules" placeholder="one per line:  prefix = folder_name"></textarea>
+          <div class="hint">Order numbers are detected as: prefix followed by 4+ digits. Each prefix routes to its folder.</div>
+        </div>
+        <div>
+          <label for="blacklist">Blacklisted order numbers (exact)</label>
+          <textarea id="blacklist" placeholder="one per line or comma separated"></textarea>
+          <div class="hint">These are saved to the blacklist folder instead of their normal folder.</div>
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div><label for="fOther">Folder for other order numbers</label><input type="text" id="fOther" value="other_orders"></div>
+        <div><label for="fBlack">Folder for blacklisted</label><input type="text" id="fBlack" value="blacklist_orders"></div>
+      </div>
+      <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap">
+        <button class="sec" id="btnExport">Export settings</button>
+        <button class="sec" id="btnImport">Import settings</button>
+        <input type="file" id="importFile" accept=".json" class="hidden">
+      </div>
+      <div class="hint">Export the settings file to move them to another computer. Keep that file out of any public place.</div>
+    </details>
+  </div>
+
+  <div class="card">
+    <div id="drop">Drop one or more PDF files here, or click to choose<input type="file" id="files" accept="application/pdf" multiple class="hidden"></div>
+    <div id="fileList" class="hint"></div>
+    <div style="margin-top:10px; display:flex; gap:8px">
+      <button id="btnStart" disabled>Start</button>
+      <button id="btnCancel" class="sec hidden">Cancel</button>
+    </div>
+    <div id="progWrap" class="hidden" style="margin-top:10px"><progress id="prog" value="0" max="1"></progress><div id="status" class="hint"></div></div>
+    <div id="log" class="hidden"></div>
+  </div>
+
+  <div class="card hidden" id="review">
+    <h2>Pages without a detected order number</h2>
+    <div class="hint" style="margin-bottom:8px">Choose where each page goes. Click a preview to enlarge. Use the rotate buttons if a page is sideways.</div>
+    <div class="grid" id="grid"></div>
+  </div>
+
+  <div class="card hidden" id="results">
+    <h2>Result</h2>
+    <table id="tbl"></table>
+    <div style="margin-top:10px"><button id="btnZip">Build &amp; download ZIP</button></div>
+  </div>
+</main>
+<div id="modal"><img id="modalImg" alt=""></div>
+
+<script src="vendor/pdf.min.js"></script>
+<script src="vendor/pdf-lib.min.js"></script>
+<script src="vendor/jszip.min.js"></script>
+<script src="vendor/tess/tesseract.min.js"></script>
+<script>
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const abs = p => new URL(p, location.href).href;
+pdfjsLib.GlobalWorkerOptions.workerSrc = abs('vendor/pdf.worker.min.js');
+
+// ---------- settings ----------
+const LS = 'pdfsplitter.settings.v1';
+function loadSettings() {
+  try { const s = JSON.parse(localStorage.getItem(LS) || '{}');
+    $('rules').value = s.rules || ''; $('blacklist').value = s.blacklist || '';
+    if (s.fOther) $('fOther').value = s.fOther; if (s.fBlack) $('fBlack').value = s.fBlack;
+  } catch (e) {}
+}
+function saveSettings() {
+  localStorage.setItem(LS, JSON.stringify({ rules: $('rules').value, blacklist: $('blacklist').value, fOther: $('fOther').value, fBlack: $('fBlack').value }));
+}
+['rules','blacklist','fOther','fBlack'].forEach(i => $(i).addEventListener('input', saveSettings));
+loadSettings();
+$('btnExport').onclick = () => {
+  saveSettings();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([localStorage.getItem(LS)], { type: 'application/json' }));
+  a.download = 'pdf-splitter-settings.json'; a.click();
+};
+$('btnImport').onclick = () => $('importFile').click();
+$('importFile').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { localStorage.setItem(LS, JSON.stringify(JSON.parse(await f.text()))); loadSettings(); } catch (err) { alert('Invalid settings file'); }
+  e.target.value = '';
+};
+const safeName = s => s.replace(/[\\/:*?"<>|]/g, '_').trim() || 'folder';
+function getConfig() {
+  const rules = [];
+  for (const line of $('rules').value.split('\n')) {
+    const m = line.match(/^\s*(\d+)\s*[=:]\s*(.+?)\s*$/);
+    if (m) rules.push({ prefix: m[1], folder: safeName(m[2]) });
+  }
+  const black = new Set($('blacklist').value.split(/[\s,;]+/).filter(Boolean));
+  const prefixes = [...new Set(rules.map(r => r.prefix))].sort((a, b) => b.length - a.length);
+  const re = prefixes.length ? new RegExp('\\b(?:' + prefixes.join('|') + ')\\d{4,}\\b') : null;
+  return { rules, black, re, fOther: safeName($('fOther').value), fBlack: safeName($('fBlack').value) };
+}
+function folderFor(order, cfg) {
+  if (cfg.black.has(order)) return cfg.fBlack;
+  for (const r of cfg.rules) if (order.startsWith(r.prefix)) return r.folder;
+  return cfg.fOther;
+}
+
+// ---------- file input ----------
+let files = [];
+const drop = $('drop');
+drop.onclick = () => $('files').click();
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); setFiles(e.dataTransfer.files); };
+$('files').onchange = e => setFiles(e.target.files);
+function setFiles(list) {
+  files = [...list].filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
+  $('fileList').textContent = files.length ? files.map(f => f.name).join(', ') : '';
+  $('btnStart').disabled = !files.length;
+}
+
+// ---------- state ----------
+let cancelled = false, worker = null;
+let srcBytes = [];     // per file ArrayBuffer
+let pages = [];        // {fi, name, n, order, angle, thumb}
+let cfg = null;
+const log = m => { const l = $('log'); l.classList.remove('hidden'); l.textContent += m + '\n'; l.scrollTop = l.scrollHeight; };
+const setStatus = (v, max, txt) => { $('prog').max = max; $('prog').value = v; $('status').textContent = txt; };
+
+async function renderPage(page, dpi) {
+  let scale = dpi / 72;
+  const vp0 = page.getViewport({ scale });
+  const maxDim = 5000;
+  if (Math.max(vp0.width, vp0.height) > maxDim) scale *= maxDim / Math.max(vp0.width, vp0.height);
+  const vp = page.getViewport({ scale });
+  const c = document.createElement('canvas');
+  c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  await page.render({ canvasContext: ctx, viewport: vp }).promise;
+  return c;
+}
+// rotate canvas clockwise by angle
+function rotated(c, angle) {
+  if (!angle) return c;
+  const o = document.createElement('canvas'), sw = angle % 180 !== 0;
+  o.width = sw ? c.height : c.width; o.height = sw ? c.width : c.height;
+  const x = o.getContext('2d');
+  x.translate(o.width / 2, o.height / 2); x.rotate(angle * Math.PI / 180);
+  x.drawImage(c, -c.width / 2, -c.height / 2);
+  return o;
+}
+async function ocrFind(canvas) {
+  for (const angle of [0, 90, 180, 270]) {
+    if (cancelled) return null;
+    const { data } = await worker.recognize(rotated(canvas, angle));
+    const m = data.text.match(cfg.re);
+    if (m) return { order: m[0], angle };
+  }
+  return null;
+}
+function thumbOf(c, angle, w = 420) {
+  const r = rotated(c, angle), t = document.createElement('canvas');
+  t.width = w; t.height = Math.round(r.height * w / r.width);
+  t.getContext('2d').drawImage(r, 0, 0, t.width, t.height);
+  return t.toDataURL('image/jpeg', 0.7);
+}
+
+// ---------- processing ----------
+$('btnStart').onclick = async () => {
+  saveSettings(); cfg = getConfig();
+  if (!cfg.re) { $('settings').open = true; alert('Add at least one routing rule in Settings first (prefix = folder).'); return; }
+  cancelled = false; pages = []; srcBytes = [];
+  $('log').textContent = ''; ['review', 'results'].forEach(i => $(i).classList.add('hidden'));
+  $('btnStart').disabled = true; $('btnCancel').classList.remove('hidden'); $('progWrap').classList.remove('hidden');
+  try {
+    setStatus(0, 1, 'Loading OCR engine…');
+    worker = await Tesseract.createWorker('eng', 1, {
+      workerPath: abs('vendor/tess/worker.min.js'), corePath: abs('vendor/tess/'), langPath: abs('vendor/tess'),
+      workerBlobURL: false, gzip: true, logger: () => {}
+    });
+    await worker.setParameters({ tessedit_pageseg_mode: '6' });
+
+    // count pages
+    const docs = [];
+    let total = 0;
+    for (const f of files) {
+      const buf = await f.arrayBuffer(); srcBytes.push(buf);
+      const d = await pdfjsLib.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise;
+      docs.push(d); total += d.numPages;
+    }
+    let done = 0;
+    for (let fi = 0; fi < docs.length && !cancelled; fi++) {
+      for (let n = 1; n <= docs[fi].numPages && !cancelled; n++) {
+        setStatus(done, total, `${files[fi].name} — page ${n}/${docs[fi].numPages}`);
+        const page = await docs[fi].getPage(n);
+        let c = await renderPage(page, 200);
+        let hit = await ocrFind(c);
+        if (!hit && !cancelled) { c = await renderPage(page, 300); hit = await ocrFind(c); }
+        const rec = { fi, name: files[fi].name, n, order: hit ? hit.order : null, angle: hit ? hit.angle : 0 };
+        if (!hit) rec.thumb = thumbOf(c, 0);
+        pages.push(rec);
+        log(`${files[fi].name} p${n}: ${hit ? hit.order + (hit.angle ? ' (rot ' + hit.angle + '°)' : '') : 'no order number'}`);
+        page.cleanup(); c.width = c.height = 0;
+        done++;
+      }
+    }
+    setStatus(done, total, cancelled ? 'Cancelled' : 'Done');
+    if (!cancelled) showReview();
+  } catch (e) {
+    console.error(e); log('ERROR: ' + e.message); alert('Error: ' + e.message);
+  } finally {
+    if (worker) { await worker.terminate(); worker = null; }
+    $('btnStart').disabled = !files.length; $('btnCancel').classList.add('hidden');
+  }
+};
+$('btnCancel').onclick = () => { cancelled = true; };
+
+// ---------- review ----------
+function assignableOrders() {
+  const s = new Set();
+  for (const p of pages) if (p.order && !cfg.black.has(p.order)) s.add(p.order);
+  return [...s];
+}
+function showReview() {
+  const un = pages.filter(p => !p.order);
+  const grid = $('grid'); grid.innerHTML = '';
+  const opts = assignableOrders();
+  un.forEach(p => {
+    const d = document.createElement('div'); d.className = 'pg';
+    d.innerHTML = `<div class="cap"></div><img alt="preview"><select></select><div class="rot"><button class="sec" data-r="270">⟲</button><button class="sec" data-r="90">⟳</button></div>`;
+    d.querySelector('.cap').textContent = `${p.name} — page ${p.n}`;
+    const img = d.querySelector('img'); img.src = p.thumb; img.onclick = () => openFull(p);
+    const sel = d.querySelector('select');
+    sel.add(new Option('Save as standalone file', ''));
+    opts.forEach(o => sel.add(new Option('Append to ' + o, o)));
+    sel.onchange = () => { p.assign = sel.value; renderResults(); };
+    d.querySelectorAll('[data-r]').forEach(b => b.onclick = () => {
+      p.angle = (p.angle + +b.dataset.r) % 360; refreshThumb(p, img);
+    });
+    grid.appendChild(d);
+  });
+  $('review').classList.toggle('hidden', !un.length);
+  renderResults();
+}
+const thumbCache = new Map();
+async function refreshThumb(p, img) {
+  const img0 = new Image(); img0.src = p.thumb; await img0.decode();
+  const c = document.createElement('canvas'); c.width = img0.width; c.height = img0.height; c.getContext('2d').drawImage(img0, 0, 0);
+  img.src = thumbOf(c, p.angle);
+}
+async function openFull(p) {
+  const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(srcBytes[p.fi].slice(0)) }).promise;
+  const pg = await pdf.getPage(p.n);
+  const c = rotated(await renderPage(pg, 110), p.angle);
+  $('modalImg').src = c.toDataURL('image/jpeg', 0.85); $('modal').style.display = 'flex';
+  pdf.destroy();
+}
+$('modal').onclick = () => $('modal').style.display = 'none';
+
+// ---------- grouping ----------
+function plan() {
+  const orders = new Map(); // order -> pages
+  const standalone = [];
+  for (const p of pages) {
+    const key = p.order || p.assign;
+    if (key) { if (!orders.has(key)) orders.set(key, []); orders.get(key).push(p); }
+    else standalone.push(p);
+  }
+  return { orders, standalone };
+}
+function renderResults() {
+  const { orders, standalone } = plan();
+  const t = $('tbl');
+  let h = '<tr><th>Order</th><th>Folder</th><th>Pages</th></tr>';
+  for (const [o, ps] of orders) {
+    const f = folderFor(o, cfg), bl = cfg.black.has(o);
+    h += `<tr><td class="${bl ? 'bl' : ''}">${o}${bl ? ' (blacklisted)' : ''}</td><td>${f}</td><td>${ps.length}</td></tr>`;
+  }
+  if (standalone.length) h += `<tr><td>Standalone pages</td><td>${cfg.fOther}</td><td>${standalone.length}</td></tr>`;
+  t.innerHTML = h;
+  $('results').classList.remove('hidden');
+}
+
+// ---------- output ----------
+const { PDFDocument, degrees } = PDFLib;
+$('btnZip').onclick = async () => {
+  const btn = $('btnZip'); btn.disabled = true; btn.textContent = 'Building…';
+  try {
+    const srcDocs = [];
+    for (let i = 0; i < srcBytes.length; i++) srcDocs[i] = await PDFDocument.load(srcBytes[i].slice(0), { ignoreEncryption: true });
+    const zip = new JSZip();
+    const { orders, standalone } = plan();
+    const addPages = async (ps) => {
+      const out = await PDFDocument.create();
+      for (const p of ps) {
+        const [cp] = await out.copyPages(srcDocs[p.fi], [p.n - 1]);
+        if (p.angle) cp.setRotation(degrees((cp.getRotation().angle + p.angle) % 360));
+        out.addPage(cp);
+      }
+      return out.save();
+    };
+    for (const [o, ps] of orders) zip.file(`${folderFor(o, cfg)}/Order_${o}.pdf`, await addPages(ps));
+    for (const p of standalone) {
+      const base = p.name.replace(/\.pdf$/i, '');
+      const prefix = files.length > 1 ? base + '_' : '';
+      zip.file(`${cfg.fOther}/${prefix}Page_${p.n}_no_order.pdf`, await addPages([p]));
+    }
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const d = new Date(), pad = n => String(n).padStart(2, '0');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `split_DOs_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.zip`;
+    a.click();
+  } catch (e) { console.error(e); alert('Error: ' + e.message); }
+  btn.disabled = false; btn.textContent = 'Build & download ZIP';
+};
+})();
+</script>
+</body>
+</html>

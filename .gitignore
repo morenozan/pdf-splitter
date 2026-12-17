@@ -3,3 +3,4 @@ python/
 *.zip
 *settings*.json
 .DS_Store
+AGENTS.md

@@ -265,31 +265,66 @@ $('btnStart').onclick = async () => {
 $('btnCancel').onclick = () => { cancelled = true; };
 
 // ---------- review ----------
-function assignableOrders() {
-  const s = new Set();
-  for (const p of pages) if (p.order && !cfg.black.has(p.order)) s.add(p.order);
-  return [...s];
+// choice: 'prev' | 'standalone' | 'o:<order>'
+function resolveOrders() {
+  const eff = new Map();
+  let prev = null, prevFi = -1;
+  for (const p of pages) {
+    if (p.fi !== prevFi) { prev = null; prevFi = p.fi; }
+    let o = p.order;
+    if (!o) {
+      if (p.choice === 'prev') o = prev;
+      else if (p.choice === 'standalone') o = p.manualPO || null;
+      else o = p.choice.slice(2);
+    }
+    eff.set(p, o || null); prev = o || null;
+  }
+  return eff;
 }
 function showReview() {
-  const un = pages.filter(p => !p.order);
+  pages.forEach((p, i) => {
+    if (p.order) return;
+    p.manualPO = ''; p.hasPrev = i > 0 && pages[i - 1].fi === p.fi;
+    p.choice = p.hasPrev ? 'prev' : 'standalone';
+  });
   const grid = $('grid'); grid.innerHTML = '';
-  const opts = assignableOrders();
-  un.forEach(p => {
+  pages.filter(p => !p.order).forEach(p => {
     const d = document.createElement('div'); d.className = 'pg';
-    d.innerHTML = `<div class="cap"></div><img alt="preview"><select></select><div class="rot"><button class="sec" data-r="270">⟲</button><button class="sec" data-r="90">⟳</button></div>`;
+    d.innerHTML = `<div class="cap"></div><img alt="preview"><select></select><input type="text" class="po hidden" placeholder="PO number (optional)" style="margin-top:4px"><div class="dest hint"></div><div class="rot"><button class="sec" data-r="270">⟲</button><button class="sec" data-r="90">⟳</button></div>`;
     d.querySelector('.cap').textContent = `${p.name} — page ${p.n}`;
     const img = d.querySelector('img'); img.src = p.thumb; img.onclick = () => openFull(p);
-    const sel = d.querySelector('select');
-    sel.add(new Option('Save as standalone file', ''));
-    opts.forEach(o => sel.add(new Option('Append to ' + o, o)));
-    sel.onchange = () => { p.assign = sel.value; renderResults(); };
-    d.querySelectorAll('[data-r]').forEach(b => b.onclick = () => {
-      p.angle = (p.angle + +b.dataset.r) % 360; refreshThumb(p, img);
-    });
+    p.ui = { sel: d.querySelector('select'), po: d.querySelector('.po'), dest: d.querySelector('.dest') };
+    p.ui.sel.onchange = () => { p.choice = p.ui.sel.value; updateReview(); };
+    p.ui.po.oninput = () => { const v = p.ui.po.value.replace(/[^A-Za-z0-9_-]/g, ''); if (v !== p.ui.po.value) p.ui.po.value = v; p.manualPO = v; updateReview(true); };
+    d.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { p.angle = (p.angle + +b.dataset.r) % 360; refreshThumb(p, img); });
     grid.appendChild(d);
   });
-  $('review').classList.toggle('hidden', !un.length);
-  renderResults();
+  $('review').classList.toggle('hidden', !pages.some(p => !p.order));
+  updateReview();
+}
+function updateReview(keepFocus) {
+  const eff = resolveOrders();
+  const orders = new Set();
+  for (const [p, o] of eff) if (o && !cfg.black.has(o)) orders.add(o);
+  const idx = new Map(pages.map((p, i) => [p, i]));
+  for (const p of pages) {
+    if (p.order) continue;
+    const prevO = p.hasPrev ? eff.get(pages[idx.get(p) - 1]) : null;
+    const sel = p.ui.sel; sel.innerHTML = '';
+    if (p.hasPrev) {
+      const o = new Option(prevO ? `As previous page (PO ${prevO})` : 'As previous page (no PO)', 'prev');
+      o.disabled = !prevO; sel.add(o);
+    }
+    sel.add(new Option('Standalone / enter PO number', 'standalone'));
+    for (const o of orders) sel.add(new Option('Append to ' + o, 'o:' + o));
+    if (p.choice === 'prev' && !prevO) { sel.value = p.hasPrev ? 'prev' : 'standalone'; }
+    else sel.value = p.choice;
+    if (sel.value !== p.choice) { p.choice = sel.value || 'standalone'; sel.value = p.choice; }
+    p.ui.po.classList.toggle('hidden', p.choice !== 'standalone');
+    const o = eff.get(p);
+    p.ui.dest.textContent = o ? `→ Order_${o}.pdf (${folderFor(o, cfg)})` : '→ standalone no-order file';
+  }
+  renderResults(eff);
 }
 const thumbCache = new Map();
 async function refreshThumb(p, img) {
@@ -308,10 +343,10 @@ $('modal').onclick = () => $('modal').style.display = 'none';
 
 // ---------- grouping ----------
 function plan() {
-  const orders = new Map(); // order -> pages
-  const standalone = [];
+  const eff = resolveOrders();
+  const orders = new Map(), standalone = [];
   for (const p of pages) {
-    const key = p.order || p.assign;
+    const key = eff.get(p);
     if (key) { if (!orders.has(key)) orders.set(key, []); orders.get(key).push(p); }
     else standalone.push(p);
   }
